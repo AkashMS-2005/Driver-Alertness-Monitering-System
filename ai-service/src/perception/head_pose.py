@@ -46,13 +46,29 @@ logger = logging.getLogger("smartdrive.ai")
 # This is a widely-used generic face model compatible with MediaPipe.
 # Reference: Kazemi & Sullivan (2014), OpenCV face model conventions.
 
+# ---------------------------------------------------------------------------
+# 3D Reference Face Model (Camera-aligned standard coordinates)
+# ---------------------------------------------------------------------------
+# Landmark points in mm with nose tip at origin (0, 0, 0):
+#   +X = subject's left (viewer's right, towards right side of frame)
+#   +Y = downwards (chin is +Y, eyes are -Y)
+#   -Z = into the face / back (eyes and chin are recessed from nose tip)
+#
+# MediaPipe FaceMesh landmark indices:
+#   1:   Nose tip
+#   152: Chin bottom
+#   263: Left eye outer corner (subject's left, viewer right)
+#   33:  Right eye outer corner (subject's right, viewer left)
+#   287: Left mouth corner (subject's left, viewer right)
+#   57:  Right mouth corner (subject's right, viewer left)
+
 REFERENCE_3D_POINTS = np.array([
-    [0.0,    0.0,    0.0],      # Nose tip (landmark 1) — origin
-    [0.0,  -330.0, -65.0],      # Chin (landmark 152)
-    [-225.0,  170.0, -135.0],   # Left eye outer corner (landmark 263)
-    [225.0,   170.0, -135.0],   # Right eye outer corner (landmark 33)
-    [-150.0, -150.0, -125.0],   # Left mouth corner (landmark 287)
-    [150.0,  -150.0, -125.0],   # Right mouth corner (landmark 57)
+    [0.0,      0.0,    0.0],    # Nose tip (landmark 1) — origin
+    [0.0,    330.0,  -65.0],    # Chin (landmark 152) — down (+Y), recessed (-Z)
+    [225.0, -170.0, -135.0],    # Left eye corner (landmark 263) — right (+X), up (-Y)
+    [-225.0,-170.0, -135.0],    # Right eye corner (landmark 33) — left (-X), up (-Y)
+    [150.0,  150.0, -125.0],    # Left mouth corner (landmark 287) — right (+X), down (+Y)
+    [-150.0, 150.0, -125.0],    # Right mouth corner (landmark 57) — left (-X), down (+Y)
 ], dtype=np.float64)
 
 # Indices of the MediaPipe landmarks used in PnP
@@ -68,14 +84,15 @@ def _get_2d_points(landmarks, frame_w: int, frame_h: int) -> np.ndarray:
     return np.array(pts, dtype=np.float64)
 
 
-def _build_camera_matrix(frame_w: int, frame_h: int) -> np.ndarray:
+def _build_camera_matrix(frame_w: int, frame_h: int, focal_factor: float = 1.0) -> np.ndarray:
     """Approximate camera intrinsics from frame dimensions.
-
-    In production, use actual camera calibration values.
-    For development, the focal-length approximation (focal ≈ max(W, H))
-    gives reasonable results for standard webcams.
+    
+    Standard pinhole camera model:
+    focal_length = frame_w * focal_factor
+    cx = frame_w / 2.0
+    cy = frame_h / 2.0
     """
-    focal_length = max(frame_w, frame_h)
+    focal_length = frame_w * focal_factor
     cx = frame_w / 2.0
     cy = frame_h / 2.0
     return np.array([
@@ -89,29 +106,28 @@ def estimate_head_pose(
     landmarks,
     frame_w: int,
     frame_h: int,
+    focal_factor: float = 1.0,
 ) -> dict:
-    """Estimate head pose from 2D facial landmarks.
+    """Estimate RAW head pose from 2D facial landmarks.
 
     Args:
-        landmarks:  List of (x, y, z) tuples from MediaPipe (478 landmarks,
-                    normalised [0-1] coordinates).
-        frame_w:    Camera frame width in pixels.
-        frame_h:    Camera frame height in pixels.
+        landmarks:    List of (x, y, z) tuples from MediaPipe (478 landmarks,
+                      normalised [0-1] coordinates).
+        frame_w:      Camera frame width in pixels.
+        frame_h:      Camera frame height in pixels.
+        focal_factor: Multiplier for focal length approximation (default 1.0).
 
     Returns:
         dict:
-            pitch        (float) — head tilt up/down in degrees
-                                   positive = nose pointing DOWN (head drop)
-            yaw          (float) — head rotation left/right in degrees
-                                   positive = rotated RIGHT
-            roll         (float) — head tilt left/right in degrees
-                                   positive = right shoulder raised
-            valid        (bool)  — True if estimation succeeded
-            error        (str)   — error message if valid=False
+            pitch (float) - Head tilt up/down in degrees (+ = DOWN, - = UP)
+            yaw   (float) - Head rotation left/right in degrees (+ = LEFT, - = RIGHT)
+            roll  (float) - In-plane head tilt in degrees (+ = tilt right shoulder)
+            valid (bool)  - True if estimation succeeded
+            error (str)   - Error message if valid=False
     """
     try:
         image_2d_pts = _get_2d_points(landmarks, frame_w, frame_h)
-        camera_matrix = _build_camera_matrix(frame_w, frame_h)
+        camera_matrix = _build_camera_matrix(frame_w, frame_h, focal_factor)
         dist_coeffs = np.zeros((4, 1), dtype=np.float64)
 
         success, rot_vec, _ = _solve_pnp(
@@ -141,11 +157,11 @@ def estimate_head_pose(
 
 
 # ---------------------------------------------------------------------------
-# Thin wrappers so we can mock/test without importing cv2 globally
+# Wrappers for OpenCV methods
 # ---------------------------------------------------------------------------
 
 def _solve_pnp(obj_pts, img_pts, cam_mat, dist):
-    """Wrapper around cv2.solvePnP."""
+    """Wrapper around cv2.solvePnP with SOLVEPNP_ITERATIVE."""
     import cv2
     return cv2.solvePnP(
         obj_pts,
@@ -163,109 +179,94 @@ def _rodrigues(rvec):
 
 
 def _rotation_matrix_to_euler(R: np.ndarray):
-    """Convert a 3×3 rotation matrix to Euler angles (pitch, yaw, roll) in degrees.
-
-    Convention: ZYX / Tait-Bryan (aerospace)
-        pitch  = rotation around X (tilt up/down)
-        yaw    = rotation around Y (look left/right)
-        roll   = rotation around Z (tilt left/right)
+    """Convert rotation matrix to Euler angles (pitch, yaw, roll) in degrees.
+    
+    Uses OpenCV's cv2.RQDecomp3x3:
+        Pitch: rotation around X axis (+ = Looking DOWN, - = Looking UP)
+        Yaw:   rotation around Y axis (+ = Turning LEFT, - = Turning RIGHT)
+        Roll:  rotation around Z axis (+ = Tilting right)
     """
-    sy = np.sqrt(R[0, 0] ** 2 + R[1, 0] ** 2)
-    singular = sy < 1e-6
-
-    if not singular:
-        roll  = np.degrees(np.arctan2(R[2, 1], R[2, 2]))
-        pitch = np.degrees(np.arctan2(-R[2, 0], sy))
-        yaw   = np.degrees(np.arctan2(R[1, 0], R[0, 0]))
-    else:
-        roll  = np.degrees(np.arctan2(-R[1, 2], R[1, 1]))
-        pitch = np.degrees(np.arctan2(-R[2, 0], sy))
-        yaw   = 0.0
-
-    return pitch, yaw, roll
+    import cv2
+    angles, _, _, _, _, _ = cv2.RQDecomp3x3(R)
+    pitch, yaw, roll = angles
+    return float(pitch), float(yaw), float(roll)
 
 
 # ---------------------------------------------------------------------------
-# Head Pose Temporal Tracker
+# Head Pose Tracker (Step 11 & 12: Simple direction & single transparent timer)
 # ---------------------------------------------------------------------------
 
 class HeadPoseTracker:
-    """Tracks head pose over time with dead-zones, temporal smoothing,
-    neutral baseline calibration, and hysteresis.
+    """Tracks raw head pose over time with moving-average smoothing,
+    direction classification, and a single, transparent distraction timer.
 
-    Pipeline:
-      HEAD POSE -> MOVING AVERAGE SMOOTHING -> BASELINE SUBTRACTION (current - neutral)
-      -> DEAD-ZONE FILTERING -> HYSTERESIS CHECK -> TEMPORAL SUSTAINED DURATION
-      -> DECISION ("NORMAL" or "DISTRACTED")
-
-    Handles:
-    - Small head/face movements within deadzone treated as NORMAL.
-    - Quick mirror glances (0.5s - 1.2s) treated as NORMAL.
-    - Sustained head deviation beyond enter_threshold for >= deviation_min_duration
-      transitions to DISTRACTED.
-    - Hysteresis: requires staying below exit_threshold (enter > exit) for exit_duration
-      before returning to NORMAL.
+    No baseline subtraction.
+    No continuous recalibration drift.
+    No competing timers.
     """
 
     def __init__(
         self,
-        # Dead-zones (tolerance around neutral pose)
-        yaw_deadzone: float = 12.0,
-        pitch_deadzone: float = 10.0,
-        roll_deadzone: float = 10.0,
-
-        # Hysteresis thresholds (degrees)
-        enter_yaw_threshold: float = 30.0,
-        exit_yaw_threshold: float = 18.0,
-        enter_pitch_threshold: float = 22.0,
-        exit_pitch_threshold: float = 14.0,
-        enter_roll_threshold: float = 22.0,
-        exit_roll_threshold: float = 14.0,
-
-        # Temporal durations (seconds)
-        deviation_min_duration: float = 2.0,
-        exit_duration: float = 0.8,
-
-        # Smoothing & Calibration
-        smoothing_window_frames: int = 8,
-        calibration_frames: int = 30,
+        # Direction thresholds (degrees from neutral 0)
+        yaw_left_threshold: float = 22.0,
+        yaw_right_threshold: float = 22.0,
+        pitch_down_threshold: float = 20.0,
+        pitch_up_threshold: float = 18.0,
+        confirmation_seconds: float = 2.0,
+        smoothing_window_frames: int = 6,
         **kwargs,
     ):
-        # Support legacy argument names if passed
-        self.yaw_deadzone = float(kwargs.get("HEAD_POSE_YAW_DEADZONE", yaw_deadzone))
-        self.pitch_deadzone = float(kwargs.get("HEAD_POSE_PITCH_DEADZONE", pitch_deadzone))
-        self.roll_deadzone = float(kwargs.get("HEAD_POSE_ROLL_DEADZONE", roll_deadzone))
-
-        self.enter_yaw = float(kwargs.get("yaw_threshold", enter_yaw_threshold))
-        self.exit_yaw = float(exit_yaw_threshold)
-        self.enter_pitch = float(kwargs.get("pitch_threshold", enter_pitch_threshold))
-        self.exit_pitch = float(exit_pitch_threshold)
-        self.enter_roll = float(kwargs.get("roll_threshold", enter_roll_threshold))
-        self.exit_roll = float(exit_roll_threshold)
-
-        self.deviation_duration = float(kwargs.get("deviation_duration", deviation_min_duration))
-        self.exit_duration = float(exit_duration)
-
+        self.yaw_left_thresh = float(kwargs.get("yaw_left_threshold", kwargs.get("enter_yaw_threshold", yaw_left_threshold)))
+        self.yaw_right_thresh = float(kwargs.get("yaw_right_threshold", kwargs.get("enter_yaw_threshold", yaw_right_threshold)))
+        self.pitch_down_thresh = float(kwargs.get("pitch_down_threshold", kwargs.get("enter_pitch_threshold", pitch_down_threshold)))
+        self.pitch_up_thresh = float(kwargs.get("pitch_up_threshold", kwargs.get("enter_pitch_threshold", pitch_up_threshold)))
+        
+        self.confirmation_seconds = float(
+            kwargs.get("confirmation_seconds", kwargs.get("deviation_min_duration", confirmation_seconds))
+        )
         self.smoothing_frames = max(1, int(smoothing_window_frames))
-        self.calibration_target = max(5, int(calibration_frames))
 
-        # Smoothing window buffers
+        # Smoothing buffers (stores raw estimates to reduce sensor noise)
         self._pitch_buf: list[float] = []
         self._yaw_buf: list[float] = []
         self._roll_buf: list[float] = []
 
-        # Neutral baseline pose
-        self._calib_count: int = 0
-        self._neutral_pitch: float = 0.0
-        self._neutral_yaw: float = 0.0
-        self._neutral_roll: float = 0.0
-        self._is_calibrated: bool = False
-
-        # State machine
-        self._deviation_start: float | None = None
-        self._exit_start: float | None = None
+        # Single transparent timer state
+        self._timer_start: float | None = None
         self._is_distracted: bool = False
-        self._is_deviated: bool = False
+        self._last_direction: str = "FORWARD"
+
+    def classify_direction(self, pitch: float, yaw: float) -> str:
+        """Classify head direction from smoothed raw angles.
+        
+        Returns: 'FORWARD', 'LEFT', 'RIGHT', 'DOWN', or 'UP'
+        
+        Sign convention:
+            Yaw:   + = LEFT (driver's left), - = RIGHT (driver's right)
+            Pitch: + = UP (driver looking up), - = DOWN (driver looking down)
+        """
+        is_left = yaw > self.yaw_left_thresh
+        is_right = yaw < -self.yaw_right_thresh
+        is_up = pitch > self.pitch_up_thresh
+        is_down = pitch < -self.pitch_down_thresh
+
+        yaw_ratio = abs(yaw) / max(self.yaw_left_thresh if yaw > 0 else self.yaw_right_thresh, 1.0)
+        pitch_ratio = abs(pitch) / max(self.pitch_up_thresh if pitch > 0 else self.pitch_down_thresh, 1.0)
+
+        if (is_left or is_right) and (is_up or is_down):
+            if yaw_ratio >= pitch_ratio:
+                return "LEFT" if is_left else "RIGHT"
+            else:
+                return "UP" if is_up else "DOWN"
+        elif is_left:
+            return "LEFT"
+        elif is_right:
+            return "RIGHT"
+        elif is_up:
+            return "UP"
+        elif is_down:
+            return "DOWN"
+        return "FORWARD"
 
     def update(
         self,
@@ -273,37 +274,34 @@ class HeadPoseTracker:
         yaw: float,
         roll: float,
         valid: bool,
+        timestamp: float | None = None,
     ) -> dict:
-        """Process one frame's head pose estimate.
+        """Process one frame's raw head pose estimate.
 
         Args:
-            pitch, yaw, roll: Head Euler angles in degrees from solvePnP.
+            pitch, yaw, roll: Raw Euler angles from solvePnP.
             valid: False if solvePnP or face landmarks failed.
 
         Returns:
-            dict containing:
-                head_state           (str)   - "NORMAL" or "DISTRACTED"
-                sustained_deviation  (bool)  - True if confirmed DISTRACTED
-                head_deviated        (bool)  - True if currently exceeding deadzone/threshold
-                deviation_duration   (float) - Continuous seconds beyond enter threshold
-                head_pose_valid      (bool)  - Reliable estimation flag
-                pitch, yaw, roll     (float) - Smoothed deviations relative to neutral
+            dict containing raw smoothed angles, direction, single timer, and distraction state.
         """
         if not valid:
             return {
-                "head_deviated": self._is_deviated,
+                "head_deviated": False,
                 "sustained_deviation": self._is_distracted,
                 "deviation_duration": 0.0,
+                "timer_target": self.confirmation_seconds,
                 "head_pose_valid": False,
                 "head_state": "DISTRACTED" if self._is_distracted else "NORMAL",
+                "direction": self._last_direction,
                 "pitch": 0.0,
                 "yaw": 0.0,
                 "roll": 0.0,
             }
 
-        now = time.monotonic()
+        now = time.monotonic() if timestamp is None else float(timestamp)
 
-        # 1. Temporal Smoothing (moving average buffer)
+        # 1. Temporal Smoothing (moving average of raw angles)
         self._pitch_buf.append(pitch)
         self._yaw_buf.append(yaw)
         self._roll_buf.append(roll)
@@ -316,108 +314,46 @@ class HeadPoseTracker:
         smooth_yaw = sum(self._yaw_buf) / len(self._yaw_buf)
         smooth_roll = sum(self._roll_buf) / len(self._roll_buf)
 
-        # 2. Neutral Driving Pose Calibration / Baseline
-        if not self._is_calibrated:
-            self._calib_count += 1
-            alpha = 1.0 / self._calib_count
-            self._neutral_pitch = (1.0 - alpha) * self._neutral_pitch + alpha * smooth_pitch
-            self._neutral_yaw = (1.0 - alpha) * self._neutral_yaw + alpha * smooth_yaw
-            self._neutral_roll = (1.0 - alpha) * self._neutral_roll + alpha * smooth_roll
+        # 2. Direction Classification (Phase 6)
+        direction = self.classify_direction(smooth_pitch, smooth_yaw)
+        self._last_direction = direction
+        abnormal_pose = (direction != "FORWARD")
 
-            if self._calib_count >= self.calibration_target:
-                self._is_calibrated = True
-                logger.info(
-                    f"Head Pose Baseline Calibrated: Pitch={self._neutral_pitch:.1f}°, "
-                    f"Yaw={self._neutral_yaw:.1f}°, Roll={self._neutral_roll:.1f}°"
-                )
-        elif not self._is_distracted:
-            # Slow running adaptive update (0.5% weight) to absorb gradual seat posture shifts
-            self._neutral_pitch = 0.995 * self._neutral_pitch + 0.005 * smooth_pitch
-            self._neutral_yaw = 0.995 * self._neutral_yaw + 0.005 * smooth_yaw
-            self._neutral_roll = 0.995 * self._neutral_roll + 0.005 * smooth_roll
+        # 3. Single Transparent Distraction Timer (Step 12)
+        if abnormal_pose:
+            # Abnormal pose active -> start or continue timer
+            if self._timer_start is None:
+                self._timer_start = now
+            elapsed = now - self._timer_start
 
-        # 3. Angle Deviation relative to neutral baseline
-        delta_pitch = smooth_pitch - self._neutral_pitch
-        delta_yaw = smooth_yaw - self._neutral_yaw
-        delta_roll = smooth_roll - self._neutral_roll
-
-        # 4. Dead-Zone Filtering
-        eff_pitch = 0.0 if abs(delta_pitch) <= self.pitch_deadzone else delta_pitch
-        eff_yaw = 0.0 if abs(delta_yaw) <= self.yaw_deadzone else delta_yaw
-        eff_roll = 0.0 if abs(delta_roll) <= self.roll_deadzone else delta_roll
-
-        # 5. Hysteresis & Temporal Duration State Machine
-        if not self._is_distracted:
-            # Check enter threshold
-            exceeded_enter = (
-                abs(eff_yaw) > self.enter_yaw
-                or abs(eff_pitch) > self.enter_pitch
-                or abs(eff_roll) > self.enter_roll
-            )
-
-            if exceeded_enter:
-                if self._deviation_start is None:
-                    self._deviation_start = now
-                elapsed = now - self._deviation_start
-
-                if elapsed >= self.deviation_duration:
-                    self._is_distracted = True
-                    self._exit_start = None
-                    logger.warning(
-                        f"[HeadPose] Sustained head distraction confirmed ({elapsed:.1f}s) — "
-                        f"Y={eff_yaw:.1f}° P={eff_pitch:.1f}° R={eff_roll:.1f}°"
-                    )
-            else:
-                self._deviation_start = None
-                elapsed = 0.0
-
-            self._is_deviated = exceeded_enter
-
+            if elapsed >= self.confirmation_seconds:
+                self._is_distracted = True
         else:
-            # Currently in DISTRACTED state — check exit threshold (must be below exit for exit_duration)
-            below_exit = (
-                abs(eff_yaw) <= self.exit_yaw
-                and abs(eff_pitch) <= self.exit_pitch
-                and abs(eff_roll) <= self.exit_roll
-            )
+            # Head returned to FORWARD -> reset timer immediately
+            self._timer_start = None
+            self._is_distracted = False
+            elapsed = 0.0
 
-            if below_exit:
-                if self._exit_start is None:
-                    self._exit_start = now
-                if now - self._exit_start >= self.exit_duration:
-                    self._is_distracted = False
-                    self._deviation_start = None
-                    self._exit_start = None
-                    self._is_deviated = False
-                    logger.info("[HeadPose] Driver head pose returned to normal range")
-            else:
-                self._exit_start = None
-                self._is_deviated = True
-
-            elapsed = (now - self._deviation_start) if self._deviation_start else 0.0
-
-        # Consistent binary state for UI (never flickers with temporary DEVIATING status)
         head_state = "DISTRACTED" if self._is_distracted else "NORMAL"
 
         return {
-            "head_deviated": self._is_deviated,
+            "head_deviated": abnormal_pose,
             "sustained_deviation": self._is_distracted,
             "deviation_duration": round(elapsed, 2),
+            "timer_target": self.confirmation_seconds,
             "head_pose_valid": True,
             "head_state": head_state,
-            "pitch": round(delta_pitch, 2),
-            "yaw": round(delta_yaw, 2),
-            "roll": round(delta_roll, 2),
+            "direction": direction,
+            "pitch": round(smooth_pitch, 2),
+            "yaw": round(smooth_yaw, 2),
+            "roll": round(smooth_roll, 2),
         }
 
     def reset(self):
-        """Reset tracker state on new trip."""
-        self._deviation_start = None
-        self._exit_start = None
+        """Reset tracker state."""
+        self._timer_start = None
         self._is_distracted = False
-        self._is_deviated = False
+        self._last_direction = "FORWARD"
         self._pitch_buf.clear()
         self._yaw_buf.clear()
         self._roll_buf.clear()
-        self._calib_count = 0
-        self._is_calibrated = False

@@ -28,6 +28,8 @@ async def register_owner(payload: OwnerCreate, db: AsyncSession = Depends(get_db
     db.add(owner)
     await db.flush()
     await db.refresh(owner)
+    await db.commit()          # explicit commit — ensures row is visible immediately
+    await db.refresh(owner)   # re-read after commit to get server-side defaults
     return owner
 
 

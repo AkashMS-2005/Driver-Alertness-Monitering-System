@@ -16,6 +16,10 @@ class Trip(Base):
     vehicle_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("vehicles.id", ondelete="CASCADE"), nullable=False
     )
+    trip_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    source: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    destination: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    intermediate_stops: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     status: Mapped[str] = mapped_column(
         String(30), nullable=False, default="ACTIVE"
     )  # ACTIVE, PAUSED, COMPLETED, EMERGENCY_STOPPED

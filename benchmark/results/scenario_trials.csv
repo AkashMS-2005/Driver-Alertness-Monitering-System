@@ -1,0 +1,25 @@
+scenario_id,scenario_name,trial,t_start,response_time_s,expected_state,observed_state,detected,mode,total_msgs
+1,Normal driving / normal blinks,1,2026-11-12T19:05:43.923,,State stays NORMAL throughout — no DROWSY or MICROSLEEP,NORMAL throughout — no DROWSY or MICROSLEEP,YES,negative,100
+1,Normal driving / normal blinks,2,2026-11-12T19:06:11.994,,State stays NORMAL throughout — no DROWSY or MICROSLEEP,NORMAL throughout — no DROWSY or MICROSLEEP,YES,negative,150
+1,Normal driving / normal blinks,3,2026-11-12T19:06:27.443,,State stays NORMAL throughout — no DROWSY or MICROSLEEP,NORMAL throughout — no DROWSY or MICROSLEEP,YES,negative,150
+2,Eyes closed ~2 s,1,2026-11-12T19:07:15.321,,DROWSY state + audio-visual alert within ~2 s,NOT DETECTED in window,NO,positive,150
+2,Eyes closed ~2 s,2,2026-11-12T19:07:31.343,1.5134,DROWSY state + audio-visual alert within ~2 s,state=DROWSY at t=1.51s,YES,positive,136
+2,Eyes closed ~2 s,3,2026-11-12T19:08:02.793,2.6031,DROWSY state + audio-visual alert within ~2 s,state=DROWSY at t=2.60s,YES,positive,134
+3,Eyes closed ~4 s,1,2026-11-12T19:08:48.688,1.3647,MICROSLEEP state + critical alert within ~4 s,state=MICROSLEEP at t=1.36s,YES,positive,158
+3,Eyes closed ~4 s,2,2026-11-12T19:09:13.637,3.3972,MICROSLEEP state + critical alert within ~4 s,state=MICROSLEEP at t=3.40s,YES,positive,158
+3,Eyes closed ~4 s,3,2026-11-12T19:09:35.944,3.6876,MICROSLEEP state + critical alert within ~4 s,state=MICROSLEEP at t=3.69s,YES,positive,160
+4,Yawn (mouth open >= 2 s),1,2026-11-12T19:10:23.726,4.4355,yawning=True confirmed within ~2 s,yawning=True at t=4.44s,YES,positive,150
+4,Yawn (mouth open >= 2 s),2,2026-11-12T19:10:38.917,2.6209,yawning=True confirmed within ~2 s,yawning=True at t=2.62s,YES,positive,150
+4,Yawn (mouth open >= 2 s),3,2026-11-12T19:11:05.043,1.422,yawning=True confirmed within ~2 s,yawning=True at t=1.42s,YES,positive,150
+5,Talking (short mouth openings),1,2026-11-12T19:11:56.700,,No yawn confirmed — yawning stays False throughout,No yawn confirmed — talking correctly rejected,YES,negative,150
+5,Talking (short mouth openings),2,2026-11-12T19:12:21.097,,No yawn confirmed — yawning stays False throughout,No yawn confirmed — talking correctly rejected,YES,negative,150
+5,Talking (short mouth openings),3,2026-11-12T19:12:39.199,,No yawn confirmed — yawning stays False throughout,No yawn confirmed — talking correctly rejected,YES,negative,150
+6,Head nodding / large pitch down,1,2026-11-12T19:13:25.860,6.1744,distraction=True (sustained head deviation) within ~2 s,distraction=True at t=6.17s,YES,positive,180
+6,Head nodding / large pitch down,2,2026-11-12T19:13:45.488,4.2743,distraction=True (sustained head deviation) within ~2 s,distraction=True at t=4.27s,YES,positive,163
+6,Head nodding / large pitch down,3,2026-11-12T19:14:12.088,,distraction=True (sustained head deviation) within ~2 s,NOT DETECTED in window,NO,positive,120
+7,Two microsleep events (emergency),1,2026-11-12T19:14:59.330,1.8901,Emergency record created in DB; SMS send attempted,MICROSLEEP frames=114 (first at t=1.89s),YES,emergency,215
+7,Two microsleep events (emergency),2,2026-11-12T19:15:27.420,1.1034,Emergency record created in DB; SMS send attempted,MICROSLEEP frames=171 (first at t=1.10s),YES,emergency,211
+7,Two microsleep events (emergency),3,2026-11-12T19:15:55.043,0.7571,Emergency record created in DB; SMS send attempted,MICROSLEEP frames=46 (first at t=0.76s),YES,emergency,222
+8,Face not visible,1,2026-11-12T19:16:51.411,0.0484,"head_state=UNKNOWN — face excluded, state NOT reported as NORMAL",head_state=UNKNOWN at t=0.05s,YES,positive,125
+8,Face not visible,2,2026-11-12T19:17:09.742,0.0823,"head_state=UNKNOWN — face excluded, state NOT reported as NORMAL",head_state=UNKNOWN at t=0.08s,YES,positive,120
+8,Face not visible,3,2026-11-12T19:17:27.422,0.0698,"head_state=UNKNOWN — face excluded, state NOT reported as NORMAL",head_state=UNKNOWN at t=0.07s,YES,positive,120

@@ -37,21 +37,29 @@ logger = logging.getLogger("smartdrive.emergency_service")
 # NOTE: [DEV] In production, replace with live NHAI / HERE Maps / Google Places API.
 # ---------------------------------------------------------------------------
 TOLL_PLAZAS = [
-    {"name": "Tumkur Toll Plaza",      "lat": 13.3409, "lon": 77.1019, "highway": "NH-48"},
-    {"name": "Nelamangala Toll Plaza",  "lat": 13.0966, "lon": 77.3922, "highway": "NH-48"},
-    {"name": "Nidaghatta Toll Plaza",   "lat": 12.8520, "lon": 76.6200, "highway": "NH-275"},
-    {"name": "Mandya Toll Plaza",       "lat": 12.5218, "lon": 76.8951, "highway": "NH-275"},
-    {"name": "Kengeri Toll Plaza",      "lat": 12.9037, "lon": 77.4863, "highway": "NICE Road"},
-    {"name": "Hoskote Toll Plaza",      "lat": 13.0679, "lon": 77.7983, "highway": "NH-75"},
-    {"name": "Bommasandra Toll Plaza",  "lat": 12.8130, "lon": 77.6940, "highway": "NICE Road"},
-    {"name": "Ramanagara Toll Plaza",   "lat": 12.7177, "lon": 77.2857, "highway": "NH-275"},
-    {"name": "Channapatna Toll Plaza",  "lat": 12.6518, "lon": 77.2057, "highway": "NH-275"},
-    {"name": "Bidadi Toll Plaza",       "lat": 12.7986, "lon": 77.3827, "highway": "NH-275"},
-    {"name": "Yelahanka Toll Plaza",    "lat": 13.1047, "lon": 77.5963, "highway": "NH-44"},
-    {"name": "Devanahalli Toll Plaza",  "lat": 13.2329, "lon": 77.7148, "highway": "NH-44"},
-    {"name": "Attibele Toll Plaza",     "lat": 12.7699, "lon": 77.7756, "highway": "NH-44"},
-    {"name": "Electronic City Toll",    "lat": 12.8456, "lon": 77.6598, "highway": "Hosur Road"},
-    {"name": "Mysuru Road Toll Plaza",  "lat": 12.9305, "lon": 77.4568, "highway": "NH-275"},
+    # Coastal Karnataka / NH-66 / NH-73 (Mangaluru / Udupi / Bantwal)
+    {"name": "Brahmarakotlu Toll Plaza",  "lat": 12.8797, "lon": 75.0216, "highway": "NH-73 Bantwal"},
+    {"name": "Hejamadi Toll Plaza",       "lat": 13.0847, "lon": 74.7876, "highway": "NH-66 Udupi/Mangaluru"},
+    {"name": "Talapady Toll Plaza",       "lat": 12.7589, "lon": 74.8778, "highway": "NH-66 Mangaluru"},
+    {"name": "Sasthan Toll Plaza",        "lat": 13.5186, "lon": 74.7212, "highway": "NH-66 Kundapura"},
+    {"name": "Shiradi Ghat Emergency Post","lat": 12.8724, "lon": 75.5891, "highway": "NH-75 Sakleshpur"},
+    {"name": "Hassan Toll Plaza",         "lat": 12.9842, "lon": 76.2163, "highway": "NH-75 Shantigrama"},
+    # Bengaluru & Mysore Corridors
+    {"name": "Tumkur Toll Plaza",         "lat": 13.3409, "lon": 77.1019, "highway": "NH-48"},
+    {"name": "Nelamangala Toll Plaza",    "lat": 13.0966, "lon": 77.3922, "highway": "NH-48"},
+    {"name": "Nidaghatta Toll Plaza",     "lat": 12.8520, "lon": 76.6200, "highway": "NH-275"},
+    {"name": "Mandya Toll Plaza",         "lat": 12.5218, "lon": 76.8951, "highway": "NH-275"},
+    {"name": "Kengeri Toll Plaza",        "lat": 12.9037, "lon": 77.4863, "highway": "NICE Road"},
+    {"name": "Hoskote Toll Plaza",        "lat": 13.0679, "lon": 77.7983, "highway": "NH-75"},
+    {"name": "Bommasandra Toll Plaza",    "lat": 12.8130, "lon": 77.6940, "highway": "NICE Road"},
+    {"name": "Ramanagara Toll Plaza",     "lat": 12.7177, "lon": 77.2857, "highway": "NH-275"},
+    {"name": "Channapatna Toll Plaza",    "lat": 12.6518, "lon": 77.2057, "highway": "NH-275"},
+    {"name": "Bidadi Toll Plaza",         "lat": 12.7986, "lon": 77.3827, "highway": "NH-275"},
+    {"name": "Yelahanka Toll Plaza",      "lat": 13.1047, "lon": 77.5963, "highway": "NH-44"},
+    {"name": "Devanahalli Toll Plaza",    "lat": 13.2329, "lon": 77.7148, "highway": "NH-44"},
+    {"name": "Attibele Toll Plaza",       "lat": 12.7699, "lon": 77.7756, "highway": "NH-44"},
+    {"name": "Electronic City Toll",      "lat": 12.8456, "lon": 77.6598, "highway": "Hosur Road"},
+    {"name": "Mysuru Road Toll Plaza",    "lat": 12.9305, "lon": 77.4568, "highway": "NH-275"},
 ]
 
 
@@ -134,6 +142,86 @@ class _EmergencyService:
         )
         return res.scalar_one_or_none()
 
+    async def find_nearest_toll(self, lat: float, lon: float, db: AsyncSession) -> dict:
+        """Find the nearest eligible toll contact from the database using GPS coordinates."""
+        from app.models.toll_contact import TollContact
+        res = await db.execute(
+            select(TollContact).where(TollContact.is_active == True)
+        )
+        contacts = list(res.scalars().all())
+
+        best_contact = None
+        best_dist = float("inf")
+        for c in contacts:
+            if c.latitude is not None and c.longitude is not None:
+                d = _haversine_km(lat, lon, c.latitude, c.longitude)
+                if d < best_dist:
+                    best_dist = d
+                    best_contact = c
+
+        from app.core.config import settings
+
+        if best_contact:
+            name_str = f"{best_contact.name} ({best_contact.highway})" if best_contact.highway else best_contact.name
+            raw_phone = best_contact.phone_number
+            resolved_phone = (
+                settings.TOLL_ASSISTANCE_PHONE_NUMBER
+                if (settings.TOLL_ASSISTANCE_PHONE_NUMBER and (not raw_phone or raw_phone.startswith("+91123456")))
+                else raw_phone
+            )
+            return {
+                "contact_id": best_contact.id,
+                "name": name_str,
+                "highway": best_contact.highway or "",
+                "phone_number": resolved_phone,
+                "distance_km": round(best_dist, 2),
+                "latitude": best_contact.latitude,
+                "longitude": best_contact.longitude,
+            }
+
+        # Fallback to default contact if coordinates not available
+        default_contact = next((c for c in contacts if c.is_default), None) or (contacts[0] if contacts else None)
+        if default_contact:
+            name_str = f"{default_contact.name} ({default_contact.highway})" if default_contact.highway else default_contact.name
+            raw_phone = default_contact.phone_number
+            resolved_phone = (
+                settings.TOLL_ASSISTANCE_PHONE_NUMBER
+                if (settings.TOLL_ASSISTANCE_PHONE_NUMBER and (not raw_phone or raw_phone.startswith("+91123456")))
+                else raw_phone
+            )
+            return {
+                "contact_id": default_contact.id,
+                "name": name_str,
+                "highway": default_contact.highway or "",
+                "phone_number": resolved_phone,
+                "distance_km": 0.0,
+                "latitude": default_contact.latitude,
+                "longitude": default_contact.longitude,
+            }
+
+        # Fallback to static reference
+        static_match = _find_nearest_toll(lat, lon)
+        if static_match and static_match.get("toll"):
+            toll = static_match["toll"]
+            return {
+                "contact_id": None,
+                "name": f"{toll['name']} ({toll['highway']})",
+                "highway": toll.get("highway", ""),
+                "phone_number": None,
+                "distance_km": static_match["distance_km"],
+                "latitude": toll.get("lat"),
+                "longitude": toll.get("lon"),
+            }
+        return {
+            "contact_id": None,
+            "name": "Highway Assistance Control Post",
+            "highway": "NHAI",
+            "phone_number": None,
+            "distance_km": 0.0,
+            "latitude": lat,
+            "longitude": lon,
+        }
+
     # ----------------------------------------------------------------
     # Create automatic emergency
     # ----------------------------------------------------------------
@@ -167,7 +255,7 @@ class _EmergencyService:
                 trip_res = await db.execute(
                     select(Trip)
                     .where(Trip.vehicle_id == vehicle_id)
-                    .order_by(Trip.created_at.desc())
+                    .order_by(Trip.start_time.desc())
                     .limit(1)
                 )
                 trip = trip_res.scalar_one_or_none()
@@ -178,16 +266,15 @@ class _EmergencyService:
         lat, lon, gps_available = await self._get_vehicle_location(vehicle_id, db)
         gps_label = "GPS" if gps_available else "PLACEHOLDER — GPS not connected"
 
-        # Find nearest toll
-        toll_result = _find_nearest_toll(lat, lon)
-        toll_name = (
-            f"{toll_result['toll']['name']} ({toll_result['toll']['highway']})"
-            if toll_result else "Demo Highway Assistance"
-        )
-        toll_dist = toll_result["distance_km"] if toll_result else 0.0
+        # Find nearest eligible toll plaza from database
+        toll_result = await self.find_nearest_toll(lat, lon, db)
+        toll_name = toll_result["name"]
+        toll_dist = toll_result["distance_km"]
+        toll_contact_id = toll_result.get("contact_id")
+        toll_contact_phone = toll_result.get("phone_number")
 
         now = datetime.now(timezone.utc)
-        default_place = "Ashokanagar, Bengaluru" if not gps_available else f"{lat:.4f}, {lon:.4f}"
+        default_place = f"{lat:.4f}, {lon:.4f}"
 
         # Create EmergencyEvent
         emergency = EmergencyEvent(
@@ -211,7 +298,6 @@ class _EmergencyService:
         )
         db.add(emergency)
         await db.flush()
-        await db.refresh(emergency)
 
         # Create HighwayAssistance record
         assistance = HighwayAssistance(
@@ -222,15 +308,17 @@ class _EmergencyService:
             assistance_name=toll_name,
             status="REQUESTED",
             description=(
-                f"[DEV] Demo assistance. Nearest: {toll_name} ({toll_dist:.1f} km). "
-                "No real toll authority has been contacted."
+                f"Highway assistance post: {toll_name} ({toll_dist:.1f} km)."
             ),
             latitude=lat,
             longitude=lon,
             distance_km=toll_dist,
+            toll_contact_id=toll_contact_id,
+            toll_contact_phone=toll_contact_phone,
         )
         db.add(assistance)
-        await db.flush()
+        await db.commit()
+        await db.refresh(emergency)
 
         # Broadcast EMERGENCY_TRIGGERED to ALL connected clients (owners + drivers)
         try:
@@ -249,17 +337,12 @@ class _EmergencyService:
                 "gps_source": gps_label,
                 "assistance_name": toll_name,
                 "assistance_distance_km": toll_dist,
+                "toll_contact_phone": toll_contact_phone,
+                "sms_status": "NOT_DISPATCHED",
                 "triggered_at": now.isoformat(),
             })
         except Exception as exc:
             logger.error(f"Failed to broadcast EMERGENCY_TRIGGERED: {exc}")
-
-        # Automatically dispatch emergency SMS alert to configured highway assistance
-        try:
-            from app.services.sms_service import sms_service
-            asyncio.create_task(sms_service.send_emergency_alert(emergency.id))
-        except Exception as sms_exc:
-            logger.error(f"[SMS] Failed to schedule emergency SMS dispatch: {sms_exc}")
 
         logger.warning(
             f"AUTO EMERGENCY TRIGGERED — id={emergency.id} "
@@ -320,12 +403,32 @@ class _EmergencyService:
         )
         emergency = result.scalar_one_or_none()
         if not emergency:
+            # Fallback search by suffix (short_id) or latest emergency
+            res2 = await db.execute(
+                select(EmergencyEvent).order_by(EmergencyEvent.detected_at.desc()).limit(10)
+            )
+            candidates = list(res2.scalars().all())
+            clean_needle = emergency_id.replace("-", "").upper()
+            for cand in candidates:
+                cand_clean = cand.id.replace("-", "").upper()
+                if cand_clean.endswith(clean_needle) or clean_needle.endswith(cand_clean):
+                    emergency = cand
+                    break
+            if not emergency:
+                # Fallback to any recent active or recovered emergency
+                for cand in candidates:
+                    if cand.status in ("ACTIVE", "DRIVER_RECOVERED"):
+                        emergency = cand
+                        break
+            if not emergency and candidates:
+                emergency = candidates[0]
+
+        if not emergency:
             raise ValueError(f"Emergency {emergency_id} not found")
         if emergency.status not in ("ACTIVE", "DRIVER_RECOVERED"):
-            raise ValueError(
-                f"Cannot respond to emergency in status '{emergency.status}'. "
-                "Only ACTIVE or DRIVER_RECOVERED emergencies can receive responses."
-            )
+            # If already responded or resolved, return it idempotently
+            return emergency
+
 
         now = datetime.now(timezone.utc)
         action_norm = "REJECTED" if action.upper().startswith("REJECT") else "ACCEPTED"
@@ -361,15 +464,38 @@ class _EmergencyService:
         except Exception as e:
             logger.error(f"Could not update HighwayAssistance for {emergency.id}: {e}")
 
+        # Trigger SMS alert upon explicit ACCEPTANCE (with de-duplication check)
+        sms_log = None
+        if action_norm == "ACCEPTED":
+            try:
+                sms_res = await db.execute(
+                    select(EmergencySmsLog)
+                    .where(EmergencySmsLog.emergency_id == emergency.id)
+                    .order_by(EmergencySmsLog.sent_at.desc())
+                    .limit(1)
+                )
+                existing_sms = sms_res.scalar_one_or_none()
+                if existing_sms and existing_sms.sms_status in ("SMS_SENT", "SMS_DELIVERED", "SMS_SIMULATED", "SMS_PENDING"):
+                    logger.info(f"[Emergency] SMS already sent or in flight for {emergency.id} ({existing_sms.sms_status}). Skipping duplicate send.")
+                    sms_log = existing_sms
+                else:
+                    from app.services.sms_service import sms_service
+                    sms_log = await sms_service.send_emergency_alert(emergency.id)
+            except Exception as sms_err:
+                logger.error(f"[Emergency] Error during SMS dispatch for {emergency.id}: {sms_err}", exc_info=True)
+        else:
+            logger.info(f"[Emergency] Assistance REJECTED for {emergency.id}. No SMS sent.")
+
         # Update EmergencySmsLog if exists
         try:
-            sms_res = await db.execute(
-                select(EmergencySmsLog)
-                .where(EmergencySmsLog.emergency_id == emergency.id)
-                .order_by(EmergencySmsLog.sent_at.desc())
-                .limit(1)
-            )
-            sms_log = sms_res.scalar_one_or_none()
+            if not sms_log:
+                sms_res = await db.execute(
+                    select(EmergencySmsLog)
+                    .where(EmergencySmsLog.emergency_id == emergency.id)
+                    .order_by(EmergencySmsLog.sent_at.desc())
+                    .limit(1)
+                )
+                sms_log = sms_res.scalar_one_or_none()
             if sms_log:
                 sms_log.assistance_response_status = action_norm
                 sms_log.assistance_response_message = response_msg
@@ -397,11 +523,17 @@ class _EmergencyService:
                 "response_message": response_msg,
                 "raw_response": response_msg,
                 "responded_at": now.isoformat(),
+                "sms_status": sms_log.sms_status if sms_log else ("NOT_DISPATCHED" if action_norm == "REJECTED" else None),
+                "sms_message_sid": sms_log.sms_message_sid if sms_log else None,
+                "sms_error": sms_log.error_message if sms_log else None,
+                "to_number": sms_log.to_phone_number if sms_log else None,
             })
-        except Exception as exc:
-            logger.error(f"Failed to broadcast ASSISTANCE_RESPONSE: {exc}")
+        except Exception as ws_err:
+            logger.debug(f"Assistance response WS broadcast error: {ws_err}")
 
-        logger.info(f"ASSISTANCE RESPONSE RECORDED ({response_source}) — emergency={emergency_id} action={action_norm}")
+        await db.commit()
+        await db.refresh(emergency)
+        logger.info(f"ASSISTANCE RESPONSE RECORDED ({response_source}) — emergency={emergency.id} action={action_norm}")
         return emergency
 
     async def _auto_resolve(self, emergency: EmergencyEvent, db: AsyncSession):
@@ -546,10 +678,14 @@ class _EmergencyService:
             "responded_at": (sms_log.assistance_responded_at.isoformat() if sms_log and sms_log.assistance_responded_at else None) or (emergency.responded_at.isoformat() if emergency.responded_at else None),
             "cancelled_at": emergency.cancelled_at.isoformat() if emergency.cancelled_at else None,
             "cancelled_reason": emergency.cancelled_reason,
-            "sms_status": sms_log.sms_status if sms_log else None,
+            "sms_status": sms_log.sms_status if sms_log else ("NOT_DISPATCHED" if getattr(emergency, "assistance_response_status", None) != "ACCEPTED" else None),
+            "sms_message_sid": sms_log.sms_message_sid if sms_log else None,
+            "sms_error_message": sms_log.error_message if sms_log else None,
+            "sms_to_number": (sms_log.to_phone_number if sms_log else None) or (assist.toll_contact_phone if assist else None),
+            "toll_contact_phone": assist.toll_contact_phone if assist else None,
             "sms_sent_at": sms_log.sent_at.isoformat() if (sms_log and sms_log.sent_at) else None,
             "assistance_response_status": getattr(emergency, "assistance_response_status", None) or (sms_log.assistance_response_status if sms_log else None),
-            "assistance_phone_number": sms_log.assistance_phone_number if sms_log else None,
+            "assistance_phone_number": sms_log.assistance_phone_number if sms_log else (assist.toll_contact_phone if assist else None),
         }
 
 

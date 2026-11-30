@@ -82,17 +82,24 @@ async def delivery_status_webhook(
     request: Request,
     MessageSid: str = Form(...),
     MessageStatus: str = Form(...),
+    ErrorCode: Optional[str] = Form(None),
+    ErrorMessage: Optional[str] = Form(None),
     db: AsyncSession = Depends(get_db),
 ):
     """Webhook invoked by Twilio for SMS delivery status callbacks."""
     form_data = dict(await request.form())
     _validate_twilio_request(request, form_data)
 
-    logger.info(f"[Twilio Webhook] Delivery status for SID={MessageSid}: {MessageStatus}")
+    logger.info(
+        f"[Twilio Webhook] Delivery status for SID={MessageSid}: {MessageStatus} "
+        f"(error_code={ErrorCode}, error_message={ErrorMessage})"
+    )
 
     await sms_service.handle_delivery_status(
         message_sid=MessageSid,
         message_status=MessageStatus,
         db=db,
+        error_code=ErrorCode,
+        error_message=ErrorMessage,
     )
     return {"status": "ok", "message_sid": MessageSid, "delivery_status": MessageStatus}

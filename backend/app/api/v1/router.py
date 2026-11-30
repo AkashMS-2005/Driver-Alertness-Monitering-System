@@ -12,6 +12,7 @@ from app.api.v1 import (
     location_routes,
     dashboard_routes,
     twilio_routes,
+    toll_contact_routes,
 )
 
 api_router = APIRouter(prefix="/api/v1")
@@ -31,4 +32,7 @@ api_router.include_router(location_routes.router, prefix="/locations", tags=["Lo
 api_router.include_router(dashboard_routes.router, prefix="/dashboard", tags=["Dashboard"])
 api_router.include_router(
     twilio_routes.router, prefix="/webhooks/twilio", tags=["Twilio Webhooks"]
+)
+api_router.include_router(
+    toll_contact_routes.router, prefix="/toll-contacts", tags=["Toll Contacts"]
 )

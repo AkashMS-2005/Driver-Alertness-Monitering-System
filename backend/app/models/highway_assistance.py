@@ -35,6 +35,8 @@ class HighwayAssistance(Base):
     latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     distance_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    toll_contact_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    toll_contact_phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
     requested_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )

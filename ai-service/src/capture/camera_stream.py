@@ -21,7 +21,10 @@ class CameraStream:
     def open(self) -> bool:
         """Open the webcam. Returns True if successful."""
         logger.info(f"Opening camera (index={self.camera_index})...")
-        self.cap = cv2.VideoCapture(self.camera_index)
+        # Try DirectShow first on Windows for reliable hardware access, then default
+        self.cap = cv2.VideoCapture(self.camera_index, cv2.CAP_DSHOW)
+        if not self.cap.isOpened():
+            self.cap = cv2.VideoCapture(self.camera_index)
 
         if not self.cap.isOpened():
             logger.error("Failed to open camera!")

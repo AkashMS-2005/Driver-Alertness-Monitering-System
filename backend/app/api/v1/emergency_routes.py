@@ -188,20 +188,32 @@ async def get_active_emergency(
 @router.get("/history")
 @router.get("/history/all")
 async def get_all_emergency_history(
-    limit: int = 100, db: AsyncSession = Depends(get_db)
+    limit: int = 100,
+    vehicle_id: str | None = None,
+    owner_id: str | None = None,
+    trip_id: str | None = None,
+    db: AsyncSession = Depends(get_db),
 ):
-    """Return emergency history for ALL vehicles, newest first.
+    """Return emergency history, newest first, scoped by trip_id, vehicle_id, or owner_id when provided.
 
     Used by the owner dashboard Emergency History section.
     Response is enriched with assistance_name and assistance_distance_km
     from the linked HighwayAssistance record.
     """
     from sqlalchemy import select as sa_select
-    result = await db.execute(
-        sa_select(EmergencyEvent)
-        .order_by(EmergencyEvent.detected_at.desc())
-        .limit(limit)
-    )
+    query = sa_select(EmergencyEvent)
+    if trip_id:
+        query = query.where(EmergencyEvent.trip_id == trip_id)
+    if vehicle_id:
+        query = query.where(EmergencyEvent.vehicle_id == vehicle_id)
+    elif owner_id:
+        v_res = await db.execute(sa_select(Vehicle.id).where(Vehicle.owner_id == owner_id))
+        v_ids = list(v_res.scalars().all())
+        if not v_ids:
+            return []
+        query = query.where(EmergencyEvent.vehicle_id.in_(v_ids))
+    query = query.order_by(EmergencyEvent.detected_at.desc()).limit(limit)
+    result = await db.execute(query)
     events = list(result.scalars().all())
 
     # Enrich each event with HighwayAssistance, Vehicle, and SMS data
@@ -212,7 +224,7 @@ async def get_all_emergency_history(
             "emergency_id": ev.id,
             "trip_id": ev.trip_id,
             "vehicle_id": ev.vehicle_id,
-            "vehicle_plate": "MH-01-AB-1234",
+            "vehicle_plate": None,
             "emergency_type": ev.emergency_type,
             "status": ev.status,
             "trigger_source": getattr(ev, "trigger_source", "UNKNOWN"),
@@ -318,6 +330,15 @@ async def respond_to_emergency(
             db=db,
         )
         await db.commit()
+        # Fetch latest SMS log for this emergency
+        sms_res = await db.execute(
+            select(EmergencySmsLog)
+            .where(EmergencySmsLog.emergency_id == emergency.id)
+            .order_by(EmergencySmsLog.sent_at.desc())
+            .limit(1)
+        )
+        sms_log = sms_res.scalar_one_or_none()
+
         return {
             "success": True,
             "emergency_id": emergency.id,
@@ -326,6 +347,10 @@ async def respond_to_emergency(
             "response_source": getattr(emergency, "response_source", "MANUAL"),
             "message": emergency.response_message,
             "responded_at": emergency.responded_at.isoformat() if emergency.responded_at else None,
+            "sms_status": sms_log.sms_status if sms_log else None,
+            "sms_message_sid": sms_log.sms_message_sid if sms_log else None,
+            "sms_error": sms_log.error_message if sms_log else None,
+            "to_phone_number": sms_log.to_phone_number if sms_log else None,
         }
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -426,8 +451,12 @@ async def trigger_emergency(
         veh_lon = 77.5946
         gps_label = "PLACEHOLDER — GPS not connected"
 
-    # 3. Find nearest toll plaza
-    toll_result = _find_nearest_toll(veh_lat, veh_lon)
+    # 3. Find nearest toll plaza from database
+    toll_result = await emergency_service.find_nearest_toll(veh_lat, veh_lon, db)
+    toll_name = toll_result.get("name", "Unknown")
+    toll_dist = toll_result.get("distance_km", 0.0)
+    toll_contact_id = toll_result.get("contact_id")
+    toll_contact_phone = toll_result.get("phone_number")
 
     # 4. Get or find active trip
     trip_res = await db.execute(
@@ -476,13 +505,6 @@ async def trigger_emergency(
     await db.refresh(emergency)
 
     # 6. Create HighwayAssistance record
-    toll_name = toll_result["toll"]["name"] if toll_result else "Unknown"
-    toll_dist = toll_result["distance_km"] if toll_result else 0.0
-    full_toll_name = (
-        f"{toll_result['toll']['name']} ({toll_result['toll']['highway']})"
-        if toll_result else "Demo Highway Assistance"
-    )
-
     assistance_desc = (
         f"Emergency assistance requested. "
         f"Nearest toll: {toll_name} ({toll_dist:.1f} km away)."
@@ -492,15 +514,18 @@ async def trigger_emergency(
         vehicle_id=vehicle.id,
         emergency_id=emergency.id,
         assistance_type="EMERGENCY_ASSISTANCE",
-        assistance_name=full_toll_name,
+        assistance_name=toll_name,
         status="REQUESTED",
         description=assistance_desc,
         latitude=veh_lat,
         longitude=veh_lon,
         distance_km=toll_dist,
+        toll_contact_id=toll_contact_id,
+        toll_contact_phone=toll_contact_phone,
     )
     db.add(assistance)
-    await db.flush()
+    await db.commit()
+    await db.refresh(emergency)
 
     # 7. Notify owner via WebSocket + log
     owner_notified = False
@@ -523,9 +548,10 @@ async def trigger_emergency(
             "driver_status": payload.driver_status,
             "drowsiness_percentage": payload.drowsiness_level,
             "microsleep_count": 0,  # manual trigger — no microsleep count
-            "assistance_name": full_toll_name,
+            "assistance_name": toll_name,
             "assistance_distance_km": toll_dist,
-            "nearest_toll": toll_result["toll"] if toll_result else None,
+            "toll_contact_phone": toll_contact_phone,
+            "sms_status": "NOT_DISPATCHED",
             "distance_to_toll_km": toll_dist,
             "reason": payload.reason,
             "trigger_source": "MANUAL",
@@ -541,19 +567,11 @@ async def trigger_emergency(
             f"Location: {veh_lat:.4f},{veh_lon:.4f} | "
             f"Nearest toll: {toll_name} ({toll_dist:.1f}km) | "
             f"Driver: {payload.driver_status} | "
-            f"Owner: {owner.name if owner else 'N/A'} ({owner.email if owner else 'N/A'}) | "
-            f"[DEV] SMS not configured — WebSocket notification sent."
+            f"Owner: {owner.name if owner else 'N/A'} ({owner.email if owner else 'N/A'})"
         )
 
     except Exception as exc:
         logger.error(f"Failed to send owner notification: {exc}")
-
-    # Dispatch SMS to configured toll/highway assistance
-    try:
-        from app.services.sms_service import sms_service
-        asyncio.create_task(sms_service.send_emergency_alert(emergency.id))
-    except Exception as sms_exc:
-        logger.error(f"[SMS] Failed to trigger SMS dispatch for manual emergency: {sms_exc}")
 
     return EmergencyTriggerResponse(
         emergency_id=emergency.id,
@@ -563,12 +581,12 @@ async def trigger_emergency(
             "source": gps_label,
         },
         nearest_toll={
-            "name": toll_result["toll"]["name"] if toll_result else None,
-            "highway": toll_result["toll"]["highway"] if toll_result else None,
-            "latitude": toll_result["toll"]["lat"] if toll_result else None,
-            "longitude": toll_result["toll"]["lon"] if toll_result else None,
+            "name": toll_name,
+            "highway": toll_result.get("highway", ""),
+            "latitude": toll_result.get("latitude") or veh_lat,
+            "longitude": toll_result.get("longitude") or veh_lon,
             "distance_km": toll_dist,
-        } if toll_result else None,
+        },
         owner_notified=owner_notified,
         owner_notification_method=notification_method,
         status="ACTIVE",

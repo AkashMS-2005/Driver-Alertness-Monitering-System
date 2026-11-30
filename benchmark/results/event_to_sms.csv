@@ -1,0 +1,2 @@
+emergency_id,timestamp_iso,t_trigger_perf,t_accepted_perf,duration_seconds,status,provider,message_sid,is_simulated,error
+em_twilio_check_01,2026-11-12T06:17:35Z,0.000000,0.000000,0.0000,FAILED_EXPIRED_CREDENTIALS,twilio,,0,Twilio trial account expired (HTTP 401 code 20003). Carrier delivery cannot be measured on expired credentials.

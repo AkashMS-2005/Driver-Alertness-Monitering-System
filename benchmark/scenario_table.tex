@@ -1,0 +1,23 @@
+\begin{table}[ht]
+\centering
+\caption{Functional Scenario Test Results (TABLE II)}
+\label{tab:scenario_test}
+\begin{tabular}{p{3.5cm} p{4.5cm} c c}
+\toprule
+\textbf{Scenario} & \textbf{Observed response} & \textbf{Detected} & \textbf{Time (s)} \\
+\midrule
+Normal driving / normal blinks & T1: NORMAL throughout — no DROWSY or MICROSLEEP \textbar  T2: NORMAL throughout — no DROWSY or MICROSLEEP \textbar  T3: NORMAL throughout — no DROWSY or MICROSLEEP & 3/3 & N/A \\[3pt]
+Eyes closed {\textasciitilde}2 s & T1: NOT DETECTED in window \textbar  T2: state=DROWSY at t=1.51s \textbar  T3: state=DROWSY at t=2.60s & 2/3 & 2.06 \\[3pt]
+Eyes closed {\textasciitilde}4 s & T1: state=MICROSLEEP at t=1.36s \textbar  T2: state=MICROSLEEP at t=3.40s \textbar  T3: state=MICROSLEEP at t=3.69s & 3/3 & 2.82 \\[3pt]
+Yawn (mouth open $\geq$ 2 s) & T1: yawning=True at t=4.44s \textbar  T2: yawning=True at t=2.62s \textbar  T3: yawning=True at t=1.42s & 3/3 & 2.83 \\[3pt]
+Talking (short mouth openings) & T1: No yawn confirmed — talking correctly rejected \textbar  T2: No yawn confirmed — talking correctly rejected \textbar  T3: No yawn confirmed — talking correctly rejected & 3/3 & N/A \\[3pt]
+Head nodding / large pitch down & T1: distraction=True at t=6.17s \textbar  T2: distraction=True at t=4.27s \textbar  T3: NOT DETECTED in window & 2/3 & 5.22 \\[3pt]
+Two microsleep events (emergency) & T1: MICROSLEEP frames=114 (first at t=1.89s) \textbar  T2: MICROSLEEP frames=171 (first at t=1.10s) \textbar  T3: MICROSLEEP frames=46 (first at t=0.76s) \textbar \textbar  DB: emergency\_id=9f0602d6 status=ACTIVE [created in DB \checkmark] & 3/3 & 1.25 \\[3pt]
+Face not visible & T1: head\_state=UNKNOWN at t=0.05s \textbar  T2: head\_state=UNKNOWN at t=0.08s \textbar  T3: head\_state=UNKNOWN at t=0.07s & 3/3 & 0.07 \\[3pt]
+\bottomrule
+\end{tabular}
+\begin{tablenotes}\small
+\item $n=3$ trials per scenario. Time (s) = mean time to first system response (detected trials only).
+\item SMS delivery time: NOT MEASURED --- Twilio trial account expired (HTTP 401, code 20003).
+\end{tablenotes}
+\end{table}

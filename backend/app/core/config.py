@@ -80,6 +80,49 @@ class Settings:
         os.getenv("TWILIO_WEBHOOK_VALIDATE_SIGNATURE", "false").lower() == "true"
     )
 
+    # Emergency SMS gate-controls
+    # EMERGENCY_SMS_ENABLED: master switch — set to "true" to enable real SMS dispatch.
+    #   Defaults to False for safety in development.
+    EMERGENCY_SMS_ENABLED: bool = (
+        os.getenv("EMERGENCY_SMS_ENABLED", "false").lower() == "true"
+    )
+    # EMERGENCY_SMS_TEST_MODE: when True, formats and logs the full SMS body but
+    #   does NOT send it to any carrier. Recorded in DB with status SMS_SIMULATED.
+    #   Has no effect if EMERGENCY_SMS_ENABLED is False.
+    EMERGENCY_SMS_TEST_MODE: bool = (
+        os.getenv("EMERGENCY_SMS_TEST_MODE", "true").lower() == "true"
+    )
+    # EMERGENCY_SMS_RECIPIENT_OVERRIDE / SMS_TEST_RECIPIENT:
+    #   When test-recipient mode is enabled, sends to this number instead of the
+    #   registered highway toll contact.
+    EMERGENCY_SMS_RECIPIENT_OVERRIDE: str = os.getenv(
+        "EMERGENCY_SMS_RECIPIENT_OVERRIDE", ""
+    )
+    SMS_TEST_RECIPIENT: str = os.getenv(
+        "SMS_TEST_RECIPIENT", ""
+    )
+    SMS_TEST_RECIPIENT_MODE: bool = (
+        os.getenv("SMS_TEST_RECIPIENT_MODE", "false").lower() == "true"
+    )
+
+    # SMS_PROVIDER: "twilio" or "msg91"
+    SMS_PROVIDER: str = os.getenv("SMS_PROVIDER", "twilio").lower()
+
+    # Twilio trial options
+    TWILIO_USE_TRIAL_TEMPLATE: bool = (
+        os.getenv("TWILIO_USE_TRIAL_TEMPLATE", "true").lower() == "true"
+    )
+
+    # MSG91 provider options (India official SMS gateway)
+    MSG91_AUTH_KEY: str = os.getenv("MSG91_AUTH_KEY", "")
+    MSG91_TEMPLATE_ID: str = os.getenv("MSG91_TEMPLATE_ID", "")
+    MSG91_SENDER_ID: str = os.getenv("MSG91_SENDER_ID", "")
+
+    # Public Application URL for SMS notification link
+    PUBLIC_APP_URL: str = os.getenv("PUBLIC_APP_URL", "http://10.69.155.132:5174/")
+    DRIVER_NAME: str = os.getenv("DRIVER_NAME", "")
+
+
     @property
     def ai_ws_url(self) -> str:
         """Full WebSocket URL to connect to the AI service on Laptop 1."""

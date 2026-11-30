@@ -39,11 +39,31 @@ async def register_vehicle(
     return vehicle
 
 
+from app.models.owner import Owner
+import uuid
+
 @router.get("/{owner_id}", response_model=list[VehicleResponse])
 async def list_vehicles(owner_id: str, db: AsyncSession = Depends(get_db)):
-    """List all vehicles for an owner."""
+    """List all vehicles for an owner, auto-provisioning a default if none exists."""
     result = await db.execute(select(Vehicle).where(Vehicle.owner_id == owner_id))
-    return result.scalars().all()
+    vehicles = list(result.scalars().all())
+    if not vehicles:
+        o_res = await db.execute(select(Owner).where(Owner.id == owner_id))
+        owner_obj = o_res.scalar_one_or_none()
+        if owner_obj:
+            new_v = Vehicle(
+                id=str(uuid.uuid4()),
+                owner_id=owner_id,
+                plate_number=f"KA-19-SD-{abs(hash(owner_obj.name or '')) % 9000 + 1000}",
+                make="Tata",
+                model="Nexon EV",
+                year=2024,
+            )
+            db.add(new_v)
+            await db.commit()
+            await db.refresh(new_v)
+            vehicles.append(new_v)
+    return vehicles
 
 
 @router.get("/detail/{vehicle_id}", response_model=VehicleResponse)

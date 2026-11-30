@@ -62,6 +62,15 @@ class AIWebSocketClient:
             logger.debug(f"Non-drowsiness or invalid payload ignored: {data}")
             return
 
+        # Diagnostic log requested in Part 7
+        dir_in = data.get("direction", "FORWARD")
+        if dir_in != "FORWARD" or not hasattr(self, "_log_tick") or self._log_tick % 30 == 0:
+            logger.info(
+                f"[BACKEND RECEIVED] direction={dir_in} yaw={data.get('yaw', 0.0)} "
+                f"pitch={data.get('pitch', 0.0)} distraction={data.get('distraction', False)}"
+            )
+        self._log_tick = getattr(self, "_log_tick", 0) + 1
+
         # Process through Risk Engine (state transitions, risk level mapping, safety events)
         from app.risk_engine.state_machine import risk_engine
         enriched_data = await risk_engine.process_ai_event(data)
@@ -76,6 +85,18 @@ class AIWebSocketClient:
         broadcast_data = dict(enriched_data)
         if frame_b64:
             broadcast_data["frame_b64"] = frame_b64
+
+        # Measurement hook: state-to-dashboard latency timestamp
+        import time as _t
+        broadcast_data["sent_at"] = _t.time()
+
+        # Diagnostic log requested in Part 8
+        dir_out = broadcast_data.get("direction", "FORWARD")
+        if dir_out != "FORWARD" or self._log_tick % 30 == 0:
+            logger.info(
+                f"[BACKEND -> FRONTEND] direction={dir_out} yaw={broadcast_data.get('yaw', 0.0)} "
+                f"pitch={broadcast_data.get('pitch', 0.0)} distraction={broadcast_data.get('distraction', False)}"
+            )
 
         # Forward to all connected dashboard clients
         await manager.broadcast_to_all(broadcast_data)

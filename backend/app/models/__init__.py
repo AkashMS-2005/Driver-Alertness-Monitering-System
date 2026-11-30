@@ -10,6 +10,7 @@ from app.models.highway_assistance import HighwayAssistance
 from app.models.emergency_event import EmergencyEvent
 from app.models.ai_connection_state import AIConnectionState
 from app.models.emergency_sms_log import EmergencySmsLog
+from app.models.toll_contact import TollContact
 
 __all__ = [
     "Owner",
@@ -22,5 +23,6 @@ __all__ = [
     "EmergencyEvent",
     "AIConnectionState",
     "EmergencySmsLog",
+    "TollContact",
 ]
 

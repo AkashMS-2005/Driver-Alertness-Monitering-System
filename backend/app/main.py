@@ -94,7 +94,7 @@ async def seed_default_data():
                 if vehicle:
 
                     # ----------------------------------------
-                    # Check for active trip
+                    # Check for active trip: close stale ones (>12h old)
                     # ----------------------------------------
 
                     trip_result = await session.execute(
@@ -108,29 +108,24 @@ async def seed_default_data():
 
                     active_trip = trip_result.scalar_one_or_none()
 
-                    # ----------------------------------------
-                    # Create active trip if missing
-                    # ----------------------------------------
-
-                    if not active_trip:
-
-                        new_trip = Trip(
-                            vehicle_id=vehicle.id,
-                            status="ACTIVE",
-                            start_latitude=12.9716,
-                            start_longitude=77.5946,
-                            distance_km=0.0,
+                    if active_trip:
+                        st_tz = (
+                            active_trip.start_time.replace(tzinfo=timezone.utc)
+                            if active_trip.start_time.tzinfo is None
+                            else active_trip.start_time
                         )
-
-                        session.add(new_trip)
-
-                        await session.commit()
-
-                        logger.info(
-                            "New active trip started for vehicle "
-                            f"{vehicle.plate_number}"
-                        )
-
+                        age_hours = (datetime.now(timezone.utc) - st_tz).total_seconds() / 3600.0
+                        if age_hours > 12.0:
+                            active_trip.status = "COMPLETED"
+                            active_trip.end_time = datetime.now(timezone.utc)
+                            await session.commit()
+                            logger.info(
+                                f"Closed stale active trip ({age_hours:.1f}h old) for vehicle {vehicle.plate_number}"
+                            )
+                        else:
+                            logger.info(
+                                f"Recovered current active trip {active_trip.id} for vehicle {vehicle.plate_number}"
+                            )
                 return
 
             # =================================================
@@ -176,26 +171,7 @@ async def seed_default_data():
                 f"{vehicle.plate_number}"
             )
 
-            # =================================================
-            # CREATE DEFAULT ACTIVE TRIP
-            # =================================================
-
-            trip = Trip(
-                vehicle_id=vehicle.id,
-                status="ACTIVE",
-                start_latitude=12.9716,
-                start_longitude=77.5946,
-                distance_km=0.0,
-            )
-
-            session.add(trip)
-
             await session.commit()
-
-            logger.info(
-                "Default active trip started for vehicle "
-                f"{vehicle.plate_number}"
-            )
 
     except Exception as exc:
 
@@ -204,6 +180,27 @@ async def seed_default_data():
         logger.warning(
             f"Default data seeding failed (non-fatal): {exc}"
         )
+
+
+
+async def seed_default_toll_contacts():
+    """Seed demo toll plaza contacts if none exist in the database."""
+    try:
+        from sqlalchemy import select
+        from app.models.toll_contact import TollContact
+        from app.api.v1.toll_contact_routes import DEMO_CONTACTS
+
+        async with async_session() as session:
+            res = await session.execute(select(TollContact).limit(1))
+            if res.scalar_one_or_none():
+                return
+            for data in DEMO_CONTACTS:
+                contact = TollContact(**data)
+                session.add(contact)
+            await session.commit()
+            logger.info("Demo highway toll plaza contacts seeded automatically on startup")
+    except Exception as exc:
+        logger.warning(f"Demo toll contact seeding failed (non-fatal): {exc}")
 
 
 # ============================================================
@@ -235,6 +232,7 @@ async def lifespan(app: FastAPI):
     # --------------------------------------------------------
 
     await seed_default_data()
+    await seed_default_toll_contacts()
 
     # --------------------------------------------------------
     # Register active vehicle/trip IDs with the Risk Engine

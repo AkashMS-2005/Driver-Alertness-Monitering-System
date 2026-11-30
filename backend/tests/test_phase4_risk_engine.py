@@ -20,10 +20,12 @@ sys.path.insert(0, str(ROOT_DIR / "ai-service"))
 from app.risk_engine.state_machine import SafetyStateMachine
 from app.ai_client.ai_ws_client import AIWebSocketClient
 from app.websocket.connection_manager import ConnectionManager
+# pyrefly: ignore [missing-import]
 from src.network.ai_ws_server import AIWebSocketServer
 
 
-async def test_risk_engine_logic():
+
+async def run_risk_engine_logic():
     print("=" * 60)
     print("TEST 1: RISK ENGINE LOGIC & STATE TRANSITIONS")
     print("=" * 60)
@@ -124,7 +126,7 @@ async def test_risk_engine_logic():
     print("  [PASS] Frame 5: Recovery to NORMAL -> Risk: LOW (3rd event recorded).")
 
 
-async def test_end_to_end_flow():
+async def run_end_to_end_flow():
     print("\n" + "=" * 60)
     print("TEST 2: END-TO-END PIPELINE WITH RISK ENGINE")
     print("=" * 60)
@@ -184,8 +186,8 @@ async def test_end_to_end_flow():
 
 
 async def main():
-    await test_risk_engine_logic()
-    await test_end_to_end_flow()
+    await run_risk_engine_logic()
+    await run_end_to_end_flow()
     print("\n" + "=" * 60)
     print("ALL PHASE 4 TESTS PASSED!")
     print("=" * 60)

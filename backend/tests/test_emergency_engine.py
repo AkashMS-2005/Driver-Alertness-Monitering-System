@@ -18,6 +18,12 @@ import time
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+# Ensure app.core.config is importable for patching BEFORE any patch() calls.
+try:
+    import app.core.config as _cfg_mod  # noqa: F401
+except Exception:
+    pass
+
 
 # ---------------------------------------------------------------------------
 # Helper — create a fresh engine instance for each test
@@ -195,6 +201,11 @@ async def test_8_only_one_emergency_created():
 
     engine._check_trigger = mock_check_trigger
 
+    # Also mock _handle_recovery_timer so it doesn't import config
+    async def mock_handle_recovery(*args, **kwargs):
+        pass
+    engine._handle_recovery_timer = mock_handle_recovery
+
     # Process 10 frames — all should skip trigger because has_active_emergency=True
     for _ in range(10):
         await engine._process_event(
@@ -253,7 +264,9 @@ async def test_10_short_recovery_not_confirmed():
     engine._recovery_start_time = time.monotonic() - 5.0  # 5 seconds ago
 
     # Process one more NORMAL frame — should NOT recover yet (< 10s)
-    with patch("app.core.config.settings") as mock_settings:
+    # Patch settings in the emergency_engine module (where it's imported lazily)
+    with patch("app.risk_engine.emergency_engine.settings",
+               create=True) as mock_settings:
         mock_settings.RECOVERY_CONFIRMATION_SECONDS = 10
         await engine._handle_recovery_timer(
             state="NORMAL",
@@ -289,7 +302,8 @@ async def test_11_full_recovery_confirmed():
     # Set recovery timer to 11 seconds ago (past the 10s threshold)
     engine._recovery_start_time = time.monotonic() - 11.0
 
-    with patch("app.core.config.settings") as mock_settings:
+    with patch("app.risk_engine.emergency_engine.settings",
+               create=True) as mock_settings:
         mock_settings.RECOVERY_CONFIRMATION_SECONDS = 10
         await engine._handle_recovery_timer(
             state="NORMAL",
@@ -315,7 +329,8 @@ async def test_12_drowsy_during_recovery_resets_timer():
     # Recovery started 5 seconds ago
     engine._recovery_start_time = time.monotonic() - 5.0
 
-    with patch("app.core.config.settings") as mock_settings:
+    with patch("app.risk_engine.emergency_engine.settings",
+               create=True) as mock_settings:
         mock_settings.RECOVERY_CONFIRMATION_SECONDS = 10
         # Driver becomes DROWSY at second 5
         await engine._handle_recovery_timer(
@@ -340,7 +355,8 @@ def test_13_driver_cancel_after_recovery(engine):
     # Patch asyncio.create_task since there's no running event loop in sync tests
     with patch("app.risk_engine.emergency_engine.asyncio") as mock_asyncio:
         mock_asyncio.create_task = lambda coro: None  # discard task
-        with patch("app.core.config.settings") as mock_settings:
+        with patch("app.risk_engine.emergency_engine.settings",
+                   create=True) as mock_settings:
             mock_settings.EMERGENCY_COOLDOWN_SECONDS = 60
             engine.on_emergency_cancelled("em-001")
 

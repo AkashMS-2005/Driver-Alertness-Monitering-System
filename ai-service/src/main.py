@@ -46,6 +46,28 @@ import logging
 import sys
 import time
 import base64
+from pathlib import Path
+
+import os
+import sys
+
+# Ensure ai-service root and workspace root are on sys.path for direct script execution
+_AI_DIR = str(Path(__file__).resolve().parent.parent)
+if _AI_DIR not in sys.path:
+    sys.path.insert(0, _AI_DIR)
+_PROJECT_ROOT = str(Path(__file__).resolve().parent.parent.parent)
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+
+# Optional benchmark logger (enabled via DAMS_BENCHMARK=1)
+_BENCHMARK_ENABLED = os.environ.get("DAMS_BENCHMARK", "").strip().lower() in ("1", "true", "yes")
+_frame_logger = None
+_fps_logger = None
+if _BENCHMARK_ENABLED:
+    try:
+        from benchmark.instrumentation import frame_logger as _frame_logger, fps_logger as _fps_logger
+    except Exception as _e:
+        pass
 
 from datetime import datetime, timezone
 
@@ -171,16 +193,22 @@ def load_config() -> dict:
             "yaw_deadzone":          float(hp_cfg.get("yaw_deadzone", defaults["yaw_deadzone"])),
             "pitch_deadzone":        float(hp_cfg.get("pitch_deadzone", defaults["pitch_deadzone"])),
             "roll_deadzone":         float(hp_cfg.get("roll_deadzone", defaults["roll_deadzone"])),
+            "yaw_left_threshold":    float(hp_cfg.get("yaw_left_threshold", 28.0)),
+            "yaw_right_threshold":   float(hp_cfg.get("yaw_right_threshold", 28.0)),
+            "pitch_down_threshold":  float(hp_cfg.get("pitch_down_threshold", 22.0)),
+            "pitch_up_threshold":    float(hp_cfg.get("pitch_up_threshold", 25.0)),
             "enter_yaw_threshold":   float(hp_cfg.get("enter_yaw_threshold", defaults["enter_yaw_threshold"])),
             "exit_yaw_threshold":    float(hp_cfg.get("exit_yaw_threshold", defaults["exit_yaw_threshold"])),
             "enter_pitch_threshold": float(hp_cfg.get("enter_pitch_threshold", defaults["enter_pitch_threshold"])),
             "exit_pitch_threshold":  float(hp_cfg.get("exit_pitch_threshold", defaults["exit_pitch_threshold"])),
             "enter_roll_threshold":  float(hp_cfg.get("enter_roll_threshold", defaults["enter_roll_threshold"])),
             "exit_roll_threshold":   float(hp_cfg.get("exit_roll_threshold", defaults["exit_roll_threshold"])),
+            "confirmation_seconds":  float(hp_cfg.get("confirmation_seconds", hp_cfg.get("deviation_min_duration", defaults["head_deviation_duration"]))),
             "head_deviation_duration": float(hp_cfg.get("deviation_min_duration", hp_cfg.get("deviation_duration", defaults["head_deviation_duration"]))),
             "exit_duration":         float(hp_cfg.get("exit_duration", defaults["exit_duration"])),
             "smoothing_window_frames": int(hp_cfg.get("smoothing_window_frames", defaults["smoothing_window_frames"])),
             "calibration_frames":    int(hp_cfg.get("calibration_frames", defaults["calibration_frames"])),
+            "focal_length_factor":   float(hp_cfg.get("focal_length_factor", 1.0)),
             "temporal_window_seconds": float(tm_cfg.get("window_seconds", defaults["temporal_window_seconds"])),
             "eye_weight":            float(fu_cfg.get("eye_weight", defaults["eye_weight"])),
             "yawn_weight":           float(fu_cfg.get("yawn_weight", defaults["yawn_weight"])),
@@ -278,6 +306,7 @@ def draw_info(
     alertness_score: int,
     alert_message: str | None,
     landmarks=None,
+    head_track_result=None,
 ):
     """Draw clean status overlay on the local camera window.
 
@@ -348,6 +377,56 @@ def draw_info(
             (255, 255, 255), 2, cv2.LINE_AA,
         )
 
+    # ── Head Pose Debug Overlay (Top-Right) — Step 15 Specification ──
+    if head_track_result is not None:
+        hp_w = 210
+        hp_h = 175
+        hp_x = max(10, w - hp_w - 15)
+        hp_y = 15
+
+        # Dark semi-transparent background box
+        overlay = frame.copy()
+        cv2.rectangle(overlay, (hp_x - 6, hp_y), (hp_x + hp_w, hp_y + hp_h), (18, 18, 18), -1)
+        cv2.addWeighted(overlay, 0.72, frame, 0.28, 0, frame)
+
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        c_white = (255, 255, 255)
+        c_gray = (185, 185, 185)
+        c_gold = (0, 215, 255)      # BGR: gold
+        c_green = (0, 230, 0)
+        c_red = (0, 0, 255)
+
+        is_distracted = head_track_result.get("sustained_deviation", False)
+        distracted_str = "TRUE" if is_distracted else "FALSE"
+        dist_color = c_red if is_distracted else c_green
+
+        timer_cur = head_track_result.get("deviation_duration", 0.0)
+        timer_max = head_track_result.get("timer_target", 2.0)
+        direction = head_track_result.get("direction", "FORWARD")
+        raw_yaw = head_track_result.get("yaw", 0.0)
+        raw_pitch = head_track_result.get("pitch", 0.0)
+        raw_roll = head_track_result.get("roll", 0.0)
+
+        # Title
+        cv2.putText(frame, "HEAD POSE DEBUG", (hp_x, hp_y + 20), font, 0.45, c_gold, 1, cv2.LINE_AA)
+
+        # RAW ANGLES
+        cv2.putText(frame, "RAW:", (hp_x, hp_y + 40), font, 0.40, c_white, 1, cv2.LINE_AA)
+        cv2.putText(frame, f"Yaw:   {raw_yaw:+5.1f} deg", (hp_x + 10, hp_y + 58), font, 0.40, c_gray, 1, cv2.LINE_AA)
+        cv2.putText(frame, f"Pitch: {raw_pitch:+5.1f} deg", (hp_x + 10, hp_y + 76), font, 0.40, c_gray, 1, cv2.LINE_AA)
+        cv2.putText(frame, f"Roll:  {raw_roll:+5.1f} deg", (hp_x + 10, hp_y + 94), font, 0.40, c_gray, 1, cv2.LINE_AA)
+
+        # DIRECTION
+        dir_color = c_green if direction == "FORWARD" else c_gold
+        cv2.putText(frame, f"Direction: {direction}", (hp_x, hp_y + 118), font, 0.45, dir_color, 1, cv2.LINE_AA)
+
+        # DISTRACTION
+        cv2.putText(frame, f"Distraction: {distracted_str}", (hp_x, hp_y + 138), font, 0.45, dist_color, 2, cv2.LINE_AA)
+
+        # TIMER
+        timer_color = c_red if timer_cur >= timer_max else (c_gold if timer_cur > 0 else c_gray)
+        cv2.putText(frame, f"Timer: {timer_cur:.1f} / {timer_max:.1f} sec", (hp_x, hp_y + 158), font, 0.42, timer_color, 1, cv2.LINE_AA)
+
 
 # ============================================================
 # BUILD WEBSOCKET RESULT
@@ -366,6 +445,12 @@ def build_result(
     head_state: str,
     microsleep_event: bool,
     frame_b64: str = "",
+    direction: str = "FORWARD",
+    yaw: float = 0.0,
+    pitch: float = 0.0,
+    roll: float = 0.0,
+    distraction: bool = False,
+    deviation_duration: float = 0.0,
 ) -> dict:
     """Build the detection result payload sent to the backend via WebSocket.
 
@@ -374,11 +459,8 @@ def build_result(
         - alertness_score (0–100)
         - alert_message
         - microsleep_event (bool: True on the frame a new microsleep starts)
-        - head_state, yawning (for backend context, not displayed on dashboard)
+        - head_state, direction, yaw, pitch, roll, distraction
         - frame_b64 (live camera stream)
-
-    Internal debug values (EAR, MAR, fused_risk, etc.) are available
-    in the terminal log but NOT in this payload.
     """
     result = {
         "type": "drowsiness",
@@ -412,8 +494,14 @@ def build_result(
         # Yawning state (for backend context)
         "yawning": yawning,
 
-        # Head pose state (for backend context)
+        # Head pose state & direction (propagated to backend & dashboard)
         "head_state": head_state,
+        "direction": direction,
+        "yaw": round(yaw, 2),
+        "pitch": round(pitch, 2),
+        "roll": round(roll, 2),
+        "distraction": distraction,
+        "deviation_duration": round(deviation_duration, 2),
 
         # Microsleep event: True ONLY on the first frame of a new microsleep event
         "microsleep_event": microsleep_event,
@@ -512,12 +600,17 @@ def run_pipeline():
         yaw_deadzone=cfg["yaw_deadzone"],
         pitch_deadzone=cfg["pitch_deadzone"],
         roll_deadzone=cfg["roll_deadzone"],
+        yaw_left_threshold=cfg["yaw_left_threshold"],
+        yaw_right_threshold=cfg["yaw_right_threshold"],
+        pitch_down_threshold=cfg["pitch_down_threshold"],
+        pitch_up_threshold=cfg["pitch_up_threshold"],
         enter_yaw_threshold=cfg["enter_yaw_threshold"],
         exit_yaw_threshold=cfg["exit_yaw_threshold"],
         enter_pitch_threshold=cfg["enter_pitch_threshold"],
         exit_pitch_threshold=cfg["exit_pitch_threshold"],
         enter_roll_threshold=cfg["enter_roll_threshold"],
         exit_roll_threshold=cfg["exit_roll_threshold"],
+        confirmation_seconds=cfg["confirmation_seconds"],
         deviation_min_duration=cfg["head_deviation_duration"],
         exit_duration=cfg["exit_duration"],
         smoothing_window_frames=cfg["smoothing_window_frames"],
@@ -595,6 +688,12 @@ def run_pipeline():
         microsleep_event=False,
     )
 
+    if _frame_logger:
+        _frame_logger.open()
+    if _fps_logger:
+        _fps_logger.open()
+    _sec_idx = 0
+
     try:
         while True:
 
@@ -602,6 +701,7 @@ def run_pipeline():
             # READ FRAME
             # ────────────────────────────────────────────────────────
 
+            t_capture = time.perf_counter()
             frame = camera.read_frame()
             if frame is None:
                 logger.warning("Failed to read frame")
@@ -624,9 +724,22 @@ def run_pipeline():
 
             # ── FACE NOT DETECTED ─────────────────────────────────────
             if landmarks is None:
-                # Do not update temporal state when face is absent
-                # (prevents false "eye open" readings resetting closure timer)
+                head_tracker.reset()
                 temporal_data = temporal.get_state()
+
+                t_state = time.perf_counter()
+                if _frame_logger:
+                    _frame_logger.log(
+                        frame_index=frame_count,
+                        t_capture=t_capture,
+                        t_state=t_state,
+                        state=STATE_NORMAL,
+                        ear=0.0,
+                        mar=0.0,
+                        perclos=0.0,
+                        fused_risk=0.0,
+                        landmarks_found=False,
+                    )
 
                 frame_b64 = ""
                 if frame_count % STREAM_EVERY_N_FRAMES == 0:
@@ -642,7 +755,11 @@ def run_pipeline():
                     cv2.FONT_HERSHEY_SIMPLEX, 1.0,
                     (0, 0, 255), 2, cv2.LINE_AA,
                 )
-                cv2.imshow("SmartDrive Guardian — Multi-Modal DAMS", frame)
+                if os.environ.get("HEADLESS") != "1":
+                    try:
+                        cv2.imshow("SmartDrive Guardian — Multi-Modal DAMS", frame)
+                    except Exception:
+                        pass
                 if cv2.waitKey(1) & 0xFF == ord("q"):
                     break
                 continue
@@ -677,7 +794,12 @@ def run_pipeline():
             temporal.update(eye_closed=eye_closed, yawning=yawning)
 
             # ── 4. 3D HEAD POSE ─────────────────────────────────────────
-            head_pose = estimate_head_pose(landmarks, w_frame, h_frame)
+            head_pose = estimate_head_pose(
+                landmarks,
+                w_frame,
+                h_frame,
+                focal_factor=cfg.get("focal_length_factor", 1.0),
+            )
             pitch = head_pose["pitch"]
             yaw_angle = head_pose["yaw"]
             roll = head_pose["roll"]
@@ -738,6 +860,20 @@ def run_pipeline():
             # Secondary: fusion recommendation (multi-modal context)
             state = recommended_state
 
+            t_state = time.perf_counter()
+            if _frame_logger:
+                _frame_logger.log(
+                    frame_index=frame_count,
+                    t_capture=t_capture,
+                    t_state=t_state,
+                    state=state,
+                    ear=ear,
+                    mar=mar,
+                    perclos=perclos,
+                    fused_risk=fused_risk,
+                    landmarks_found=True,
+                )
+
             # ── 8. MICROSLEEP EVENT TRACKING ───────────────────────────
             # Track state transitions INTO microsleep (not every MICROSLEEP frame)
             microsleep_event_this_frame = False
@@ -789,6 +925,13 @@ def run_pipeline():
                 frame_b64 = encode_frame_b64(frame, width=320, quality=50)
 
             # ── 13. BUILD AND SEND RESULT ───────────────────────────────
+            direction = head_track_result.get("direction", "FORWARD")
+            yaw_val = head_track_result.get("yaw", 0.0)
+            pitch_val = head_track_result.get("pitch", 0.0)
+            roll_val = head_track_result.get("roll", 0.0)
+            distraction = head_track_result.get("sustained_deviation", False)
+            dev_dur = head_track_result.get("deviation_duration", 0.0)
+
             result = build_result(
                 state=state,
                 driver_status=get_display_status(state),
@@ -802,9 +945,21 @@ def run_pipeline():
                 head_state=head_state,
                 microsleep_event=microsleep_event_this_frame,
                 frame_b64=frame_b64,
+                direction=direction,
+                yaw=yaw_val,
+                pitch=pitch_val,
+                roll=roll_val,
+                distraction=distraction,
+                deviation_duration=dev_dur,
             )
 
             ws_server.broadcast_sync(result)
+
+            # Diagnostic log for AI WebSocket broadcast (Part 6)
+            if frame_count % 30 == 0 or direction != "FORWARD":
+                logger.info(
+                    f"[AI -> BACKEND] direction={direction} yaw={yaw_val:+.1f} pitch={pitch_val:+.1f} roll={roll_val:+.1f} distraction={distraction}"
+                )
 
             # ── 14. CAMERA OVERLAY ─────────────────────────────────────
             draw_info(
@@ -814,15 +969,23 @@ def run_pipeline():
                 alertness_score=alertness_score,
                 alert_message=alert_message,
                 landmarks=landmarks,
+                head_track_result=head_track_result,
             )
 
             # ── 15. SHOW CAMERA WINDOW ─────────────────────────────────
-            cv2.imshow("SmartDrive Guardian — Multi-Modal DAMS", frame)
+            if os.environ.get("HEADLESS") != "1":
+                try:
+                    cv2.imshow("SmartDrive Guardian — Multi-Modal DAMS", frame)
+                except Exception:
+                    pass
 
             # ── 16. FPS TRACKING ───────────────────────────────────────
             elapsed = time.time() - fps_start
             if elapsed >= 1.0:
                 fps = frame_count / elapsed
+                _sec_idx += 1
+                if _fps_logger:
+                    _fps_logger.log(_sec_idx, frame_count, elapsed, fps)
                 frame_count = 0
                 fps_start = time.time()
 
@@ -835,6 +998,10 @@ def run_pipeline():
         logger.info("Interrupted by user")
 
     finally:
+        if _frame_logger:
+            _frame_logger.close()
+        if _fps_logger:
+            _fps_logger.close()
         ws_server.stop()
         detector.close()
         camera.release()
